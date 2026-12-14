@@ -13,12 +13,11 @@ import 'dotenv/config';
 // a real mail server: unless EMAIL_HOST is already local, point mail at the dev sink (2525).
 import 'data:text/javascript,if(!/^(127\.0\.0\.1|localhost)$/.test(process.env.EMAIL_HOST||"")){process.env.EMAIL_HOST="127.0.0.1";process.env.EMAIL_PORT="2525";process.env.EMAIL_SECURE="false";process.env.EMAIL_USER="dev";process.env.EMAIL_PASSWORD="dev"}';
 import bcrypt from 'bcrypt';
-import { and, asc, eq, inArray, like, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, like, sql } from 'drizzle-orm';
 import { db } from '#shared/db/index.js';
 import { users } from '#features/auth/schemas/index.js';
-import { branch, companies } from '#features/company/schemas/index.js';
-import { companyConnections } from '#features/network/schemas/index.js';
-import { createPresetRoles } from '#features/team/services/role.service.js';
+import { companies } from '#features/company/schemas/index.js';
+import { log, seedCompany, seedConnection } from './lib/seedAccounts.js';
 import { vehicleTypes } from '#features/load/schemas/master.Schema.js';
 import { drivers, vehicles } from '#features/fleet/schemas/fleet.Schema.js';
 import { companyRoles } from '#features/team/schemas/index.js';
@@ -138,8 +137,6 @@ async function seedFleet(key, companyId, types) {
     }
 }
 
-const log = (changed, text) => console.log(`${changed ? 'created' : 'exists '} ${text}`);
-
 async function seedAdmin() {
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, ADMIN.email)).limit(1);
     if (existing) return log(false, `root admin ${ADMIN.email}`);
@@ -152,90 +149,6 @@ async function seedAdmin() {
         companyId: null,
     });
     log(true, `root admin ${ADMIN.email}`);
-}
-
-async function seedCompany(spec, passwordHash) {
-    let [company] = await db.select().from(companies).where(eq(companies.companyEmailId, spec.email)).limit(1);
-    if (!company) {
-        [company] = await db
-            .insert(companies)
-            .values({
-                companyName: spec.name,
-                enrouteCompanyId: `ENR-DEMO-${spec.code.slice(5)}`,
-                companyType: spec.type,
-                companyEmailId: spec.email,
-                companyPhoneNumber: spec.phone,
-                companyStatus: 'approved',
-            })
-            .returning();
-        log(true, `company ${spec.email}`);
-    } else {
-        if (company.companyStatus !== 'approved') {
-            await db.update(companies).set({ companyStatus: 'approved' }).where(eq(companies.id, company.id));
-        }
-        log(false, `company ${spec.email}`);
-    }
-
-    // Owner user with roles and branch, in one transaction, only when the user is missing.
-    const [user] = await db.select().from(users).where(eq(users.email, spec.email)).limit(1);
-    if (!user) {
-        await db.transaction(async (tx) => {
-            const { ownerRoleId } = await createPresetRoles(tx, company.id, spec.type);
-            const [owner] = await tx
-                .insert(users)
-                .values({
-                    companyId: company.id,
-                    name: `${spec.name} Owner`,
-                    email: spec.email,
-                    isEmailVerified: true,
-                    passwordHash,
-                    userStatus: 'active',
-                    userRole: 'admin',
-                    roleId: ownerRoleId,
-                })
-                .returning();
-            const [newBranch] = await tx
-                .insert(branch)
-                .values({
-                    companyId: company.id,
-                    userId: owner.id,
-                    branchName: `${spec.city} HQ`,
-                    branchCode: spec.code,
-                    address: '1 Demo Street',
-                    city: spec.city,
-                    state: spec.state,
-                    pinCode: spec.pin,
-                })
-                .returning();
-            await tx.update(users).set({ branchId: newBranch.id }).where(eq(users.id, owner.id));
-        });
-        log(true, `owner user ${spec.email}`);
-    } else {
-        log(false, `owner user ${spec.email}`);
-    }
-    return company.id;
-}
-
-async function seedConnection(aId, bId, label) {
-    const [row] = await db
-        .select()
-        .from(companyConnections)
-        .where(
-            or(
-                and(eq(companyConnections.sourceCompanyId, aId), eq(companyConnections.targetCompanyId, bId)),
-                and(eq(companyConnections.sourceCompanyId, bId), eq(companyConnections.targetCompanyId, aId)),
-            ),
-        )
-        .limit(1);
-    if (!row) {
-        await db.insert(companyConnections).values({ sourceCompanyId: aId, targetCompanyId: bId, connectionStatus: 'accepted' });
-        return log(true, `connection ${label}`);
-    }
-    if (row.connectionStatus !== 'accepted') {
-        await db.update(companyConnections).set({ connectionStatus: 'accepted', blockedByCompanyId: null }).where(eq(companyConnections.id, row.id));
-        return log(true, `connection ${label} (set to accepted)`);
-    }
-    log(false, `connection ${label}`);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -9,6 +9,7 @@
     "dev": "nodemon --legacy-watch src/index.js ",
     "seed:root-admin": "node src/scripts/seedRootAdmin.js",
     "seed:demo": "node src/scripts/seedDemo.js",
+    "seed:test-accounts": "node src/scripts/seedTestAccounts.js",
     "dev:mail": "node src/scripts/devMailSink.js",
     "test:e2e": "node --test --test-concurrency=1 \"test/e2e/*.test.js\""
   },

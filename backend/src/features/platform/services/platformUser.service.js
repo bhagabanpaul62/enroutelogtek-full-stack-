@@ -1,12 +1,13 @@
 /**
  * PLATFORM USERS: what platform admins (root_admin) see and do with accounts across Enroute.
  * - Every company user in one searchable list (changes to them go through the company's team
- *   routes, acting as its Owner, so the team rules and history apply).
+ *   routes, acting as its Owner, so the team rules and history apply). The one exception is the
+ *   emailed login code, which only platform admins can switch off (for test or demo accounts).
  * - Platform admin accounts: list, add, deactivate/reactivate, set a temporary password.
  *   Changes to platform admins lock every platform admin row first, so two admins cannot
  *   deactivate each other at the same moment and leave Enroute without one.
  */
-import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, isNotNull, or, sql } from 'drizzle-orm';
 import { db } from '#shared/db/index.js';
 import { AppError } from '#shared/utils/AppError.js';
 import { decodeCursor, encodeCursor } from '#shared/utils/cursorHelper.js';
@@ -73,6 +74,7 @@ export async function listUsers({ search, status, companyType, cursor, limit = D
             status: users.userStatus,
             lastLogin: users.lastLogin,
             mustChangePassword: users.mustChangePassword,
+            loginOtpRequired: users.loginOtpRequired,
             createdAt: users.createdAt,
             company: {
                 id: companies.id,
@@ -108,6 +110,29 @@ export async function listUsers({ search, status, companyType, cursor, limit = D
             nextCursor: hasMore ? encodeCursor({ createdAt: last.cursorCreatedAt, id: last.id }) : null,
         },
     };
+}
+
+/**
+ * Switches the emailed login code on or off for one company user. With it off, their password
+ * alone signs them in (for test or demo accounts handed to clients). Platform admins are not
+ * company users, so they are never matched here and their login always needs the code.
+ * Sessions already open are kept: the change applies from the next sign-in.
+ * @param {{ userId: string }} actor req.user
+ * @param {string} userId
+ * @param {boolean} required
+ * @returns {Promise<{ id: string, loginOtpRequired: boolean }>}
+ * @throws {AppError} 404 no company user with this id
+ */
+export async function setLoginOtpRequired(actor, userId, required) {
+    const [row] = await db
+        .update(users)
+        .set({ loginOtpRequired: required })
+        .where(and(eq(users.id, userId), isNotNull(users.companyId)))
+        .returning({ id: users.id, loginOtpRequired: users.loginOtpRequired });
+    if (!row) throw new AppError('User not found', 404);
+    // Weakens or restores how an account signs in, so leave a trace of who did it.
+    console.info(`[platform] login code ${required ? 'on' : 'off'} for user ${userId} by ${actor.userId}`);
+    return row;
 }
 
 const adminColumns = {

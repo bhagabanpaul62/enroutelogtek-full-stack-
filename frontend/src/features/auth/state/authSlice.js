@@ -32,9 +32,16 @@ const authSlice = createSlice({
     },
     extraReducers: (builder) => {
         builder
-            // The password step only starts a pending login; the code step signs the user in.
+            // The password step usually only starts a pending login and the code step signs the
+            // user in. An account with its login code switched off is signed in by the password step.
             .addCase(loginUserAction.pending, (state) => {
                 state.error = undefined;
+            })
+            .addCase(loginUserAction.fulfilled, (state, action) => {
+                if (action.payload?.step !== 'SIGNED_IN') return;
+                state.user = action.payload.user;
+                state.isLoggedIn = true;
+                state.isLoading = false;
             })
             .addCase(loginUserAction.rejected, (state, action) => {
                 signedOut(state);

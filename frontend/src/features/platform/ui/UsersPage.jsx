@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { KeyRound, UserCheck, UserX } from 'lucide-react';
+import { KeyRound, ShieldCheck, ShieldOff, UserCheck, UserX } from 'lucide-react';
 import { COMPANY_TYPE_LABELS } from '@/shared/lib/dashboardNav';
 import { DataGrid } from '@/shared/ui/data-grid';
 import { SegmentedControl } from '@/shared/ui/kit';
@@ -12,7 +12,7 @@ import { platformTeamApi } from '@/features/team/api/team.api';
 import { useTeamAction } from '@/features/team/hooks/useTeamAction';
 import CredentialsDialog from '@/features/team/ui/members/CredentialsDialog';
 import PasswordDialog from '@/features/team/ui/members/PasswordDialog';
-import { listUsersApi } from '../api/platform.api';
+import { listUsersApi, setLoginOtpApi } from '../api/platform.api';
 import { useGridQuery } from '../lib/useGridQuery';
 import ConfirmModal from './components/ConfirmModal';
 
@@ -48,6 +48,17 @@ const COLUMNS = [
     { key: 'role', label: 'Role', type: 'text', value: (u) => u.role?.name ?? 'No role', width: 150 },
     { key: 'status', label: 'Status', type: 'status', width: 120 },
     {
+        key: 'loginCode',
+        label: 'Login code',
+        type: 'status',
+        width: 120,
+        value: (u) => (u.loginOtpRequired ? 'on' : 'off'),
+        options: [
+            { value: 'on', label: 'On', tone: 'success' },
+            { value: 'off', label: 'Off', tone: 'warning' },
+        ],
+    },
+    {
         key: 'lastLogin',
         label: 'Last sign-in',
         type: 'date',
@@ -58,8 +69,9 @@ const COLUMNS = [
 
 /**
  * Every company user on Enroute, for support: find someone, set a temporary password,
- * deactivate or reactivate. Changes go through the company's team API as its Owner, so the
- * company's rules (e.g. keep one active Owner) still apply.
+ * deactivate or reactivate, or switch their emailed login code off (for test accounts handed to
+ * clients) and back on. Password and status changes go through the company's team API as its
+ * Owner, so the company's rules (e.g. keep one active Owner) still apply.
  */
 export default function UsersPage() {
     const router = useRouter();
@@ -67,7 +79,8 @@ export default function UsersPage() {
     const [companyType, setCompanyType] = useState('');
     const { list, rows, onQueryChange } = useGridQuery(listUsersApi, { status, companyType }, COLUMNS);
     const { run, busy } = useTeamAction();
-    // null | { type: 'confirm', user } | { type: 'password', user } | { type: 'credentials', name, email, password }
+    // null | { type: 'confirm', user } | { type: 'loginCode', user } | { type: 'password', user }
+    //      | { type: 'credentials', name, email, password }
     const [dialog, setDialog] = useState(null);
 
     const setPassword = async (user, password) => {
@@ -88,8 +101,19 @@ export default function UsersPage() {
         }
     };
 
+    const toggleLoginCode = async (user) => {
+        const required = !user.loginOtpRequired;
+        const message = `Login code turned ${required ? 'on' : 'off'} for ${user.name}`;
+        if (await run(() => setLoginOtpApi(user.id, required), message)) {
+            list.reload();
+            setDialog(null);
+        }
+    };
+
     const confirming = dialog?.type === 'confirm' ? dialog.user : null;
     const deactivating = confirming?.status === 'active';
+    const codeUser = dialog?.type === 'loginCode' ? dialog.user : null;
+    const turningCodeOff = Boolean(codeUser?.loginOtpRequired);
 
     return (
         <div className="flex flex-col gap-5">
@@ -116,6 +140,8 @@ export default function UsersPage() {
                 onRowClick={(user) => router.push(`/rootAdmin/companies/${user.company.id}`)}
                 rowActions={[
                     { label: 'New password', icon: KeyRound, hidden: (user) => user.status !== 'active', onClick: (user) => setDialog({ type: 'password', user }) },
+                    { label: 'Turn login code off', icon: ShieldOff, hidden: (user) => !user.loginOtpRequired, onClick: (user) => setDialog({ type: 'loginCode', user }) },
+                    { label: 'Turn login code on', icon: ShieldCheck, hidden: (user) => user.loginOtpRequired, onClick: (user) => setDialog({ type: 'loginCode', user }) },
                     {
                         label: 'Deactivate',
                         icon: UserX,
@@ -156,6 +182,22 @@ export default function UsersPage() {
                 danger={deactivating}
                 busy={busy}
                 onConfirm={() => toggleActive(confirming)}
+                onCancel={() => setDialog(null)}
+            />
+            <ConfirmModal
+                open={Boolean(codeUser)}
+                icon={turningCodeOff ? <ShieldOff className="size-5" /> : <ShieldCheck className="size-5" />}
+                title={codeUser ? `Turn ${turningCodeOff ? 'off' : 'on'} the login code for ${codeUser.name}?` : ''}
+                description={
+                    turningCodeOff
+                        ? 'They will sign in with their email and password only, without a code sent to their email. Use this only for test or demo accounts.'
+                        : `From their next sign-in they enter a code sent to ${codeUser?.email} after their password.`
+                }
+                summary={turningCodeOff ? 'Password only from the next sign-in' : 'Emailed code from the next sign-in'}
+                confirmLabel={turningCodeOff ? 'Turn off' : 'Turn on'}
+                danger={turningCodeOff}
+                busy={busy}
+                onConfirm={() => toggleLoginCode(codeUser)}
                 onCancel={() => setDialog(null)}
             />
         </div>

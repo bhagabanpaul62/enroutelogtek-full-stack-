@@ -6,6 +6,7 @@ import { changeOwnPassword } from '#features/auth/services/password.service.js';
 import {
     AUTH_ERROR_CODE,
     LOGIN_CODE_TTL_MS,
+    LOGIN_STEP,
     REVOKE_REASON,
     SESSION_TTL_MS,
     loginBlockReason,
@@ -40,6 +41,13 @@ const clearAuthCookies = (res) => {
     res.clearCookie('refreshToken', authCookie);
 };
 
+// A login just opened a session: the pending-login cookie is done, the session cookies start.
+const setSessionCookies = (res, tokens) => {
+    res.clearCookie(CHALLENGE_COOKIE, authCookie);
+    res.cookie('accessToken', tokens.accessToken, { ...authCookie, maxAge: ACCESS_TOKEN_MAX_AGE });
+    res.cookie('refreshToken', tokens.refreshToken, { ...authCookie, maxAge: SESSION_TTL_MS });
+};
+
 const isText = (value) => typeof value === 'string' && value.length > 0;
 
 // The browser keeps the challenge cookie while a retry can still succeed (wrong code, cooldown)
@@ -56,9 +64,12 @@ const challengeView = ({ email, expiresInSeconds, resendInSeconds, resendsLeft }
 });
 
 /**
- * Login step 1: email and password. On success emails a code and answers
- * `{ step: 'OTP_REQUIRED', email, expiresInSeconds, resendInSeconds, resendsLeft }`.
- * No session exists until the code is accepted by verifyLoginOtp.
+ * Login step 1: email and password. Usually emails a code and answers
+ * `{ step: 'OTP_REQUIRED', email, expiresInSeconds, resendInSeconds, resendsLeft }`; no session
+ * exists until the code is accepted by verifyLoginOtp.
+ * When a platform admin switched the account's login code off, it signs the person in at once:
+ * sets the session cookies, ends their other sessions and answers `{ step: 'SIGNED_IN', user }`
+ * (user has the same shape as about-me).
  */
 export const login = asyncHandler(async (req, res) => {
     const { email, password } = req.body ?? {};
@@ -70,12 +81,27 @@ export const login = asyncHandler(async (req, res) => {
         });
     }
 
-    const challenge = await startLogin({ email, password });
-    res.cookie(CHALLENGE_COOKIE, challenge.challengeId, { ...authCookie, maxAge: LOGIN_CODE_TTL_MS });
+    const result = await startLogin({
+        email,
+        password,
+        userAgent: req.headers['user-agent'],
+        ipAddress: req.ip,
+    });
 
+    if (result.step === LOGIN_STEP.SIGNED_IN) {
+        setSessionCookies(res, result.tokens);
+        return successResponse(
+            res,
+            { step: LOGIN_STEP.SIGNED_IN, user: await sessionUserView(result.user.id) },
+            'Login successful',
+            200,
+        );
+    }
+
+    res.cookie(CHALLENGE_COOKIE, result.challengeId, { ...authCookie, maxAge: LOGIN_CODE_TTL_MS });
     return successResponse(
         res,
-        { step: 'OTP_REQUIRED', ...challengeView(challenge) },
+        { step: LOGIN_STEP.OTP_REQUIRED, ...challengeView(result) },
         'Enter the code sent to your email',
         200,
     );
@@ -101,12 +127,7 @@ export const verifyLoginOtp = asyncHandler(async (req, res) => {
             ipAddress: req.ip,
         });
 
-        res.clearCookie(CHALLENGE_COOKIE, authCookie);
-        res.cookie('accessToken', tokens.accessToken, {
-            ...authCookie,
-            maxAge: ACCESS_TOKEN_MAX_AGE,
-        });
-        res.cookie('refreshToken', tokens.refreshToken, { ...authCookie, maxAge: SESSION_TTL_MS });
+        setSessionCookies(res, tokens);
 
         // Same shape as about-me, including role name, permissions and mustChangePassword.
         return successResponse(res, await sessionUserView(user.id), 'Login successful', 200);

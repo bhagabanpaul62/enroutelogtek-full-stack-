@@ -13,6 +13,7 @@ import {
     hashLoginCode,
     loginBlockReason,
     loginCodeMatches,
+    needsLoginCode,
     newPasswordProblem,
     passwordChangeProblem,
     resendProblem,
@@ -227,5 +228,21 @@ describe('newPasswordProblem', () => {
     it('rejects a value that is not text', () => {
         assert.equal(newPasswordProblem(undefined).status, 422);
         assert.equal(newPasswordProblem(12345678).status, 422);
+    });
+});
+
+describe('needsLoginCode', () => {
+    it('needs the code by default and when switched on', () => {
+        assert.equal(needsLoginCode({ userRole: 'admin', loginOtpRequired: true }), true);
+        assert.equal(needsLoginCode({ userRole: 'admin' }), true);
+        assert.equal(needsLoginCode({ userRole: 'admin', loginOtpRequired: null }), true);
+    });
+
+    it('skips the code for a company account switched off', () => {
+        assert.equal(needsLoginCode({ userRole: 'admin', loginOtpRequired: false }), false);
+    });
+
+    it('always needs the code for a platform admin', () => {
+        assert.equal(needsLoginCode({ userRole: 'root_admin', loginOtpRequired: false }), true);
     });
 });

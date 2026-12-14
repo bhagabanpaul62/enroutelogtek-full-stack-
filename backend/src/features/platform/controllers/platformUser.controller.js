@@ -15,6 +15,14 @@ export const getUsers = asyncHandler(async (req, res) => {
     return paginatedResponse(res, items, pagination, 'Users fetched');
 });
 
+/** PATCH /platform/users/:userId/login-otp  body { required: boolean } */
+export const setLoginOtp = asyncHandler(async (req, res) => {
+    const { userId } = matchedData(req, { locations: ['params'] });
+    const { required } = bodyOf(req);
+    const user = await platformUserService.setLoginOtpRequired(req.user, userId, required);
+    return successResponse(res, user, `Login code turned ${required ? 'on' : 'off'}`);
+});
+
 /** GET /platform/admins */
 export const getAdmins = asyncHandler(async (req, res) => {
     return successResponse(res, await platformUserService.listAdmins(req.user), 'Platform admins fetched');

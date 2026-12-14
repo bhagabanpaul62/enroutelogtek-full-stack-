@@ -1,6 +1,8 @@
 /**
  * TWO-STEP LOGIN. The password step opens a challenge and emails a code; the code step checks
  * it and opens the session (ending any other); resend emails a fresh code.
+ * An account whose code a platform admin switched off (needsLoginCode) skips the code: the
+ * password step opens the session itself, with the same checks and one-session rule.
  * Emails are sent outside transactions so a slow mail server never holds a database connection.
  */
 import crypto from 'node:crypto';
@@ -16,12 +18,14 @@ import {
     LOGIN_CODE_MAX_RESENDS,
     LOGIN_CODE_RESEND_COOLDOWN_MS,
     LOGIN_CODE_TTL_MS,
+    LOGIN_STEP,
     canReuseChallenge,
     challengeProblem,
     generateLoginCode,
     hashLoginCode,
     loginBlockReason,
     loginCodeMatches,
+    needsLoginCode,
     resendProblem,
     wrongCodeOutcome,
 } from '../login.rules.js';
@@ -69,15 +73,50 @@ async function lockChallenge(tx, challengeId) {
     return challenge;
 }
 
+// Locks the user row, checks the account may still sign in, then ends the user's other sessions
+// and opens a new one. Locking the user row serialises logins of the same account, so exactly one
+// session is left active even when two logins finish at the same moment.
+// Returns { blocked } (the reason) or { user, company, tokens }.
+async function openSession(tx, userId, client, now) {
+    const [user] = await tx
+        .select()
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1)
+        .for('update');
+    const company = await findCompany(tx, user.companyId);
+    const blocked = loginBlockReason(user, company);
+    if (blocked) return { blocked };
+
+    const tokens = await replaceSessions(tx, user, client, now);
+    await tx.update(users).set({ lastLogin: now }).where(eq(users.id, user.id));
+    return { user, company, tokens };
+}
+
+// Password-only sign-in for an account whose login code is switched off. Any code still pending
+// for the user stops working, so the code switch is the only way in that is left open.
+async function signInWithoutCode(userId, client, now) {
+    const outcome = await db.transaction(async (tx) => {
+        await tx.delete(loginChallenges).where(eq(loginChallenges.userId, userId));
+        return openSession(tx, userId, client, now);
+    });
+    if (outcome.blocked) throw AppError.from(outcome.blocked);
+    return outcome;
+}
+
 /**
  * Password step: checks the password and whether the account may sign in, then emails a code.
  * A repeat within the resend cooldown reuses the code already sent instead of emailing again.
- * @param {{ email: string, password: string }} credentials
+ * When the account's login code is switched off, opens the session at once instead.
+ * @param {{ email: string, password: string, userAgent?: string, ipAddress?: string }} credentials
  * @param {Date} [now]
- * @returns {Promise<{ challengeId: string, email: string, expiresInSeconds: number, resendInSeconds: number, resendsLeft: number }>}
+ * @returns {Promise<
+ *   | { step: 'OTP_REQUIRED', challengeId: string, email: string, expiresInSeconds: number, resendInSeconds: number, resendsLeft: number }
+ *   | { step: 'SIGNED_IN', user: object, company: object|null, tokens: { sessionId: string, accessToken: string, refreshToken: string } }
+ * >}
  * @throws {AppError} 404 unknown email, 401 wrong password, 403/404 account not allowed in, 502 email not sent
  */
-export async function startLogin({ email, password }, now = new Date()) {
+export async function startLogin({ email, password, userAgent, ipAddress }, now = new Date()) {
     const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
     if (!user) throw new AppError('User not found', 404);
     if (!(await bcrypt.compare(password, user.passwordHash))) {
@@ -86,13 +125,20 @@ export async function startLogin({ email, password }, now = new Date()) {
     const blocked = loginBlockReason(user, await findCompany(db, user.companyId));
     if (blocked) throw AppError.from(blocked);
 
+    if (!needsLoginCode(user)) {
+        const session = await signInWithoutCode(user.id, { userAgent, ipAddress }, now);
+        return { step: LOGIN_STEP.SIGNED_IN, ...session };
+    }
+
     const [latest] = await db
         .select()
         .from(loginChallenges)
         .where(eq(loginChallenges.userId, user.id))
         .orderBy(desc(loginChallenges.createdAt))
         .limit(1);
-    if (canReuseChallenge(latest, now)) return describe(latest, user.email, now);
+    if (canReuseChallenge(latest, now)) {
+        return { step: LOGIN_STEP.OTP_REQUIRED, ...describe(latest, user.email, now) };
+    }
 
     const id = crypto.randomUUID();
     const code = generateLoginCode();
@@ -128,7 +174,7 @@ export async function startLogin({ email, password }, now = new Date()) {
     if (process.env.NODE_ENV !== 'production') {
         console.log(`\n[DEV] Login code for ${user.email}: ${code}\n`);
     }
-    return describe(challenge, user.email, now);
+    return { step: LOGIN_STEP.OTP_REQUIRED, ...describe(challenge, user.email, now) };
 }
 
 /**
@@ -159,21 +205,11 @@ export async function finishLogin({ challengeId, code, userAgent, ipAddress }, n
             .set({ consumedAt: now })
             .where(eq(loginChallenges.id, challenge.id));
 
-        // Locking the user row serialises logins of the same account, so exactly one session
-        // is left active even when two codes are accepted at the same moment.
-        const [user] = await tx
-            .select()
-            .from(users)
-            .where(eq(users.id, challenge.userId))
-            .limit(1)
-            .for('update');
-        const company = await findCompany(tx, user.companyId);
-        const blocked = loginBlockReason(user, company);
-        if (blocked) return { problem: { ...blocked, code: AUTH_ERROR_CODE.LOGIN_RESTART } };
-
-        const tokens = await replaceSessions(tx, user, { userAgent, ipAddress }, now);
-        await tx.update(users).set({ lastLogin: now }).where(eq(users.id, user.id));
-        return { user, company, tokens };
+        const opened = await openSession(tx, challenge.userId, { userAgent, ipAddress }, now);
+        if (opened.blocked) {
+            return { problem: { ...opened.blocked, code: AUTH_ERROR_CODE.LOGIN_RESTART } };
+        }
+        return opened;
     });
 
     if (outcome.problem) throw AppError.from(outcome.problem);

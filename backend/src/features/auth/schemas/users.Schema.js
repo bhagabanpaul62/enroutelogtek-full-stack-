@@ -38,6 +38,10 @@ export const users = pgTable(
         roleId: uuid('role_id').references(() => companyRoles.id),
         // Set when an admin gives the person a temporary password; cleared when they change it.
         mustChangePassword: boolean('must_change_password').notNull().default(false),
+        // False only when a platform admin switched the emailed login code off for this company
+        // account (test or demo accounts handed to clients): the password alone then signs in.
+        // Platform admins (root_admin) always need the code, whatever this says.
+        loginOtpRequired: boolean('login_otp_required').notNull().default(true),
         lastLogin: timestamp('last_login'),
         ...timestamps,
     },

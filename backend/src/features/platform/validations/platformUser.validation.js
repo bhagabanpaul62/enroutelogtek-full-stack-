@@ -30,6 +30,15 @@ const temporaryPassword = body('temporaryPassword')
     .isLength({ min: PASSWORD_MIN_LENGTH, max: PASSWORD_MAX_LENGTH })
     .withMessage(`Temporary password must be ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters`);
 
+export const userIdRules = [param('userId').isUUID().withMessage('userId must be a valid id')];
+
+// Strictly a JSON boolean: "false" or 0 would be too easy to send by mistake on this switch.
+export const loginOtpRules = [
+    body('required')
+        .custom((value) => typeof value === 'boolean')
+        .withMessage('required must be true or false'),
+];
+
 export const adminIdRules = [param('adminId').isUUID().withMessage('adminId must be a valid id')];
 
 export const addAdminRules = [

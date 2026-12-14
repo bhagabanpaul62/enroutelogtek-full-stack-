@@ -40,6 +40,11 @@ export const listUsersApi = (params) => {
     return api.get('/platform/users', { params });
 };
 
+// Switches the emailed login code on or off for one company user. Answers { id, loginOtpRequired }.
+export const setLoginOtpApi = (userId, required) => {
+    return api.patch(`/platform/users/${userId}/login-otp`, { required });
+};
+
 // Platform admin accounts (Enroute staff). Each change answers with the updated admin.
 export const listAdminsApi = () => {
     return api.get('/platform/admins');

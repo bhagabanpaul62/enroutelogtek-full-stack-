@@ -18,7 +18,9 @@ import {
     addAdminRules,
     adminIdRules,
     listUsersRules,
+    loginOtpRules,
     resetAdminPasswordRules,
+    userIdRules,
 } from '#features/platform/validations/platformUser.validation.js';
 import {
     addAdmin,
@@ -27,6 +29,7 @@ import {
     getUsers,
     reactivateAdmin,
     resetAdminPassword,
+    setLoginOtp,
 } from '#features/platform/controllers/platformUser.controller.js';
 import deliveryRouter from '#features/notification/routes/delivery.routes.js';
 import { platformTeamRouter } from '#features/team/routes/team.routes.js';
@@ -51,6 +54,8 @@ router.use('/companies/:companyId/team', companyIdRules, validate, platformTeamR
 
 // Every company user across Enroute.
 router.get('/users', listUsersRules, validate, getUsers);
+// Switch one company user's emailed login code on or off (off: password only, for test accounts).
+router.patch('/users/:userId/login-otp', userIdRules, loginOtpRules, validate, setLoginOtp);
 
 // Platform admin accounts (Enroute staff).
 router.get('/admins', getAdmins);

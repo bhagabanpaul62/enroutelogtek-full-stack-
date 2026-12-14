@@ -5,9 +5,11 @@ import { aboutMeApi, apiReason, logOutApi, loginApi, verifyLoginOtpApi } from '.
 const messageOf = (error, fallback) => error.response?.data?.message || fallback;
 
 /**
- * Login step 1: email and password. Does not sign anyone in: resolves with the pending login
+ * Login step 1: email and password. Usually resolves with the pending login
  * `{ step: 'OTP_REQUIRED', email, expiresInSeconds, resendInSeconds, resendsLeft }` once the code
- * is emailed. Rejects with the API message.
+ * is emailed. For an account whose login code a platform admin switched off, it signs the person
+ * in at once and resolves with `{ step: 'SIGNED_IN', user }` (the session user). Rejects with the
+ * API message.
  */
 export const loginUserAction = createAsyncThunk('auth/login', async (data, thunkAPI) => {
     try {

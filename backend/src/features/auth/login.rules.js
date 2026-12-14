@@ -38,6 +38,15 @@ export const AUTH_ERROR_CODE = Object.freeze({
     PASSWORD_CHANGE_REQUIRED: 'PASSWORD_CHANGE_REQUIRED',
 });
 
+/**
+ * What the password step answers with: OTP_REQUIRED (a code was emailed; the code step finishes)
+ * or SIGNED_IN (the account's login code is switched off, so the session is already open).
+ */
+export const LOGIN_STEP = Object.freeze({
+    OTP_REQUIRED: 'OTP_REQUIRED',
+    SIGNED_IN: 'SIGNED_IN',
+});
+
 /** Password length limits. bcrypt ignores everything after 72 bytes, so longer is refused. */
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 72;
@@ -167,6 +176,19 @@ export function loginBlockReason(user, company) {
         };
     }
     return null;
+}
+
+/**
+ * Whether the password step must be followed by an emailed code. A platform admin can switch the
+ * code off for one company account (test or demo accounts handed to clients); platform admins
+ * themselves always need it. Anything but an explicit `false` needs the code, so a missing value
+ * fails safe.
+ * @param {{ userRole: string, loginOtpRequired?: boolean }} user
+ * @returns {boolean}
+ */
+export function needsLoginCode(user) {
+    if (user.userRole === 'root_admin') return true;
+    return user.loginOtpRequired !== false;
 }
 
 /**
